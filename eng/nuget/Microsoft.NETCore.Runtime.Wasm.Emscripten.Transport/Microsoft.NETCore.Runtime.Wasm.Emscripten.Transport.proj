@@ -18,22 +18,31 @@
     <None Include="$(RepoRoot)LICENSE" Pack="true" PackagePath="/" />
   </ItemGroup>
 
-  <Target Name="UpdateVersionFile">
+  <Target Name="GenerateVersionFile">
+    <PropertyGroup>
+      <EmscriptenVersionFile>$(IntermediateOutputPath)emscripten-version.txt</EmscriptenVersionFile>
+    </PropertyGroup>
+
     <ReadLinesFromFile File="$(RepoRoot)emscripten-version.txt">
       <Output TaskParameter="Lines" PropertyName="_OriginalEmscriptenVersion" />
     </ReadLinesFromFile>
 
-    <WriteLinesToFile File="$(RepositoryEngineeringDir)emscripten-version.txt"
+    <WriteLinesToFile File="$(EmscriptenVersionFile)"
                       Lines="&quot;$(_OriginalEmscriptenVersion.Replace('-git', ''))&quot;"
-                      Overwrite="true" />
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+
+    <ItemGroup>
+      <FileWrites Include="$(EmscriptenVersionFile)" />
+    </ItemGroup>
   </Target>
 
-  <Target Name="AddPackageContent" DependsOnTargets="UpdateVersionFile">
+  <Target Name="AddPackageContent" DependsOnTargets="GenerateVersionFile">
     <ItemGroup>
       <Content Include="$(EmscriptenInstallDir)**"
                Exclude="$(EmscriptenInstallDir)emscripten-version.txt"
                PackagePath="tools/%(RecursiveDir)" />
-      <Content Include="$(RepositoryEngineeringDir)emscripten-*.txt" PackagePath="tools/" />
+      <Content Include="$(EmscriptenVersionFile);$(RepositoryEngineeringDir)emscripten-revision.txt" PackagePath="tools/" />
     </ItemGroup>
   </Target>
 
