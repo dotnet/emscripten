@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.Build.NoTargets">
 
   <PropertyGroup>
-    <TargetFramework>$(NetCurrent)</TargetFramework>
+    <TargetFramework>$(BundledNETCoreAppTargetFramework)</TargetFramework>
     <IsPackable>true</IsPackable>
     <BeforePack>$(BeforePack);AddPackageContent</BeforePack>
     <PackageDescription>Emscripten tools, as used by EMSDK to compile WASM applications</PackageDescription>
