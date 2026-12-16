@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.Build.NoTargets">
+
+  <PropertyGroup>
+    <TargetFramework>$(NetCurrent)</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <BeforePack>$(BeforePack);AddPackageContent</BeforePack>
+    <PackageDescription>Emscripten tools, as used by EMSDK to compile WASM applications</PackageDescription>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <!-- Don't exclude files and folders starting with a '.', i.e. tools/.emsdk_version. -->
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <!-- The emscripten *.ps1 launcher scripts aren't NuGet install scripts. -->
+    <NoWarn>$(NoWarn);NU5111</NoWarn>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <IsShippingPackage>false</IsShippingPackage>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(RepoRoot)LICENSE" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <Target Name="UpdateVersionFile">
+    <ReadLinesFromFile File="$(RepoRoot)emscripten-version.txt">
+      <Output TaskParameter="Lines" PropertyName="_OriginalEmscriptenVersion" />
+    </ReadLinesFromFile>
+
+    <WriteLinesToFile File="$(RepositoryEngineeringDir)emscripten-version.txt"
+                      Lines="&quot;$(_OriginalEmscriptenVersion.Replace('-git', ''))&quot;"
+                      Overwrite="true" />
+  </Target>
+
+  <Target Name="AddPackageContent" DependsOnTargets="UpdateVersionFile">
+    <ItemGroup>
+      <Content Include="$(EmscriptenInstallDir)**"
+               Exclude="$(EmscriptenInstallDir)emscripten-version.txt"
+               PackagePath="tools/%(RecursiveDir)" />
+      <Content Include="$(RepositoryEngineeringDir)emscripten-*.txt" PackagePath="tools/" />
+    </ItemGroup>
+  </Target>
+
+</Project>
