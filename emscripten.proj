@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.Build.Traversal">
 
+  <ItemGroup>
+    <ProjectReference Include="eng\nuget\Microsoft.NETCore.Runtime.Wasm.Emscripten.Transport\Microsoft.NETCore.Runtime.Wasm.Emscripten.Transport.proj" />
+  </ItemGroup>
+
   <Target Name="CreateEntryPoints" BeforeTargets="LayoutEmscripten">
     <!-- Use .bat/.ps1 launchers instead of the prebuilt pylauncher.exe: the fork must
          source-build every shipped binary (supply-chain / SBOM), so no vendored .exe. -->
@@ -49,6 +53,5 @@
   <Target Name="ReallyPack" BeforeTargets="Pack">
     <MSBuild Projects="eng/hello.csproj" Targets="Restore" Properties="MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
     <MSBuild Projects="eng/hello.csproj" Targets="Build" />
-    <MSBuild Projects="eng/nuget/packages.builds" Targets="Build" />
   </Target>
 </Project>
