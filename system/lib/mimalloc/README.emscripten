@@ -1,5 +1,5 @@
 
-This contains mimalloc e2e6e70f8333e58ed0116591ca33a56227db9139 (v3.3.1) with
+This contains mimalloc 1c842769cd1ef35f044f659804806505b58f0b48 (v3.7.1) with
 Emscripten-specific changes.
 
 Origin: https://github.com/microsoft/mimalloc

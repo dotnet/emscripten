@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <emscripten/threading.h>
 #include <emscripten/console.h>
+#include <stddef.h>
 #include <string.h>
 #include <stdlib.h>
 #include <sys/types.h>
@@ -52,11 +53,16 @@ static void InitWebGLTls() {
 
 // When OFFSCREEN_FRAMEBUFFER is enabled the EMSCRIPTEN_WEBGL_CONTEXT_HANDLE
 // is a pointer to a struct with two fields.  See registerContext in
-// library_webgl.js
+// libwebgl.js, which writes explicit_swap_control as an i8 at offset 0 and
+// owning_thread at offset POINTER_SIZE.
 typedef struct WebGLContextHandle {
-  uint32_t explicit_swap_control;
+  uint8_t explicit_swap_control;
+  uint8_t padding[sizeof(pthread_t) - 1];
   pthread_t owning_thread;
 } WebGLContextHandle;
+
+static_assert(offsetof(WebGLContextHandle, owning_thread) == sizeof(void*),
+              "registerContext in libwebgl.js writes owning_thread at offset POINTER_SIZE");
 
 static inline pthread_t GetOwningThread(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE handle) {
   return ((WebGLContextHandle*)handle)->owning_thread;
@@ -78,9 +84,9 @@ EMSCRIPTEN_WEBGL_CONTEXT_HANDLE emscripten_webgl_create_context(const char *targ
     (attributes->proxyContextToMainThread == EMSCRIPTEN_WEBGL_CONTEXT_PROXY_FALLBACK && !emscripten_supports_offscreencanvas())) {
     EmscriptenWebGLContextAttributes attrs = *attributes;
     attrs.renderViaOffscreenBackBuffer = true;
-    return (EMSCRIPTEN_WEBGL_CONTEXT_HANDLE)emscripten_sync_run_in_main_runtime_thread_ptr(EM_FUNC_SIG_PPP, &emscripten_webgl_do_create_context, target, &attrs);
+    return (EMSCRIPTEN_WEBGL_CONTEXT_HANDLE)emscripten_sync_run_in_main_runtime_thread_ptr(EM_FUNC_SIG_PPP, &_emscripten_webgl_do_create_context, target, &attrs);
   } else {
-    return emscripten_webgl_do_create_context(target, attributes);
+    return _emscripten_webgl_do_create_context(target, attributes);
   }
 }
 
@@ -90,14 +96,14 @@ EMSCRIPTEN_RESULT emscripten_webgl_make_context_current(EMSCRIPTEN_WEBGL_CONTEXT
     return EMSCRIPTEN_RESULT_SUCCESS;
 
   if (context && GetOwningThread(context) == pthread_self()) {
-    EMSCRIPTEN_RESULT r = emscripten_webgl_make_context_current_calling_thread(context);
+    EMSCRIPTEN_RESULT r = _emscripten_webgl_make_context_current_calling_thread(context);
     if (r == EMSCRIPTEN_RESULT_SUCCESS) {
       pthread_setspecific(currentActiveWebGLContext, (void*)context);
       pthread_setspecific(currentThreadOwnsItsWebGLContext, (void*)1);
     }
     return r;
   } else {
-    EMSCRIPTEN_RESULT r = emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_IP, &emscripten_webgl_make_context_current_calling_thread, context);
+    EMSCRIPTEN_RESULT r = emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_IP, &_emscripten_webgl_make_context_current_calling_thread, context);
     if (r == EMSCRIPTEN_RESULT_SUCCESS) {
       pthread_setspecific(currentActiveWebGLContext, (void*)context);
       pthread_setspecific(currentThreadOwnsItsWebGLContext, (void*)0);
@@ -114,9 +120,16 @@ EMSCRIPTEN_WEBGL_CONTEXT_HANDLE emscripten_webgl_get_current_context(void) {
 EMSCRIPTEN_RESULT emscripten_webgl_commit_frame(void) {
   GL_FUNCTION_TRACE();
   if (pthread_getspecific(currentThreadOwnsItsWebGLContext))
-    return emscripten_webgl_do_commit_frame();
+    return _emscripten_webgl_do_commit_frame();
   else
-    return (EMSCRIPTEN_RESULT)emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_I, &emscripten_webgl_do_commit_frame);
+    return (EMSCRIPTEN_RESULT)emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_I, &_emscripten_webgl_do_commit_frame);
+}
+
+EMSCRIPTEN_RESULT emscripten_webgl_destroy_context(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context) {
+  GL_FUNCTION_TRACE();
+  if (emscripten_webgl_get_current_context() == context)
+    emscripten_webgl_make_context_current(0);
+  return _emscripten_webgl_do_destroy_context(context);
 }
 
 static void *memdup(const void *ptr, size_t sz) {

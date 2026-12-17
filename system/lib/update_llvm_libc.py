@@ -4,44 +4,53 @@
 # University of Illinois/NCSA Open Source License.  Both these licenses can be
 # found in the LICENSE file.
 
-import os
-import sys
-import shutil
 import glob
+import os
 
-from update_common import *
+from update_common import (
+  clean_dir,
+  copy_tree,
+  default_llvm_dir,
+  parse_args,
+  script_dir,
+  update_readme,
+)
 
 preserve_files = ('readme.txt', '__assertion_handler', '__config_site')
 # ryu_long_double_constants.h from libc is unused (and very large)
 excludes = ('CMakeLists.txt', 'ryu_long_double_constants.h')
 
 libc_copy_dirs = [
-    'hdr',
-    'include/llvm-libc-macros',
-    'include/llvm-libc-types',
-    'shared',
-    'config',
-    'src/__support',
-    'src/assert',
-    'src/complex',
-    'src/errno',
-    'src/inttypes',
-    'src/math',
-    'src/setjmp',
-    'src/stdio/printf_core',
-    'src/stdlib',
-    'src/string',
-    'src/strings',
-    'src/wchar',
+  'hdr',
+  'include/llvm-libc-macros',
+  'include/llvm-libc-types',
+  'shared',
+  'config',
+  'src/__support',
+  'src/assert',
+  'src/complex',
+  'src/errno',
+  'src/inttypes',
+  'src/math',
+  'src/setjmp',
+  'src/stdio/printf_core',
+  'src/stdlib',
+  'src/string',
+  'src/strings',
+  'src/wchar',
 ]
 
 libc_exclusion_patterns = [
-     # float16 is unsupported in Emscripten.
-    'src/complex/**/*f16*',
-    'src/math/generic/*f16*',
+  # float16 is unsupported in Emscripten.
+  'src/complex/**/*f16*',
+  'src/math/generic/*f16*',
 
-    'src/setjmp/**/*',  # setjmp in Emscripten is implemented by the clang backend.
-    'src/strings/str*casecmp_l*',  # locale_t is unsupported in Overlay Mode.
+  'src/setjmp/**/*',  # setjmp in Emscripten is implemented by the clang backend.
+
+  # locale_t is unsupported in Overlay Mode.
+  'src/strings/str*casecmp_l*',
+  'src/stdlib/str*_l.*',
+  'src/string/str*_l.*',
 ]
 
 
@@ -67,6 +76,7 @@ def main():
       os.remove(file)
 
   update_readme(libc_local_dir, llvm_dir)
+
 
 if __name__ == '__main__':
   main()

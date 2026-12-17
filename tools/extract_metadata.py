@@ -3,10 +3,9 @@
 # University of Illinois/NCSA Open Source License.  Both these licenses can be
 # found in the LICENSE file.
 
-# ruff:noqa: F841
-
 import logging
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from . import webassembly
 from .settings import settings
@@ -19,8 +18,8 @@ logger = logging.getLogger('extract_metadata')
 def skip_function_header(module):
   num_local_decls = module.read_uleb()
   while num_local_decls:
-    local_count = module.read_uleb()
-    local_type = module.read_type()
+    _local_count = module.read_uleb()
+    _local_type = module.read_type()
     num_local_decls -= 1
 
 
@@ -55,21 +54,26 @@ def is_orig_main_wrapper(module, function):
 
 
 def get_const_expr_value(expr):
-  assert len(expr) == 2
-  assert expr[1][0] == OpCode.END
-  opcode, immediates = expr[0]
-  match opcode:
-    case OpCode.I32_CONST | OpCode.I64_CONST:
-      assert len(immediates) == 1
-      return immediates[0]
-    case OpCode.GLOBAL_GET:
-      return 0
-    case _:
-      exit_with_error('unexpected opcode in const expr: %s', opcode)
+  assert expr[-1][0] == OpCode.END
+  for inst in expr:
+    opcode, immediates = inst
+    match opcode:
+      case OpCode.I32_CONST | OpCode.I64_CONST:
+        assert len(immediates) == 1
+        return immediates[0]
+      case OpCode.GLOBAL_GET:
+        continue
+      case OpCode.END:
+        return 0
+      case _:
+        exit_with_error('unexpected opcode in const expr: %s', opcode)
 
 
-def get_global_value(globl):
-  return get_const_expr_value(globl.init)
+def get_addr_from_export(module, export):
+  assert export.kind == webassembly.ExternType.GLOBAL
+  globl = module.get_global(export.index)
+  val = get_const_expr_value(globl.init)
+  return to_unsigned(val)
 
 
 def parse_function_for_memory_inits(module, func_index, offset_map):
@@ -119,7 +123,7 @@ def parse_function_for_memory_inits(module, func_index, offset_map):
           case MemoryOpCode.MEMORY_DROP:
             segment = module.read_uleb()
           case _:
-            assert False, "unknown: %s" % opcode
+            assert False, f"unknown: {opcode}"
       case OpCode.ATOMIC_PREFIX:
         opcode = AtomicOpCode(module.read_byte())
         if opcode in {AtomicOpCode.ATOMIC_I32_RMW_CMPXCHG, AtomicOpCode.ATOMIC_I32_STORE,
@@ -128,14 +132,14 @@ def parse_function_for_memory_inits(module, func_index, offset_map):
           module.read_uleb()
           module.read_uleb()
         else:
-          assert False, "unknown: %s" % opcode
+          assert False, f"unknown: {opcode}"
       case OpCode.BR_TABLE:
         count = module.read_uleb()
         for _ in range(count):
-          depth = module.read_uleb()
-        default = module.read_uleb()
+          _depth = module.read_uleb()
+        _default = module.read_uleb()
       case _:
-        assert False, "unknown: %s" % opcode
+        assert False, f"unknown: {opcode}"
 
   # Recursion is safe here because the layout of the wasm-ld-generated
   # start function has a specific structure and has at most on level
@@ -178,7 +182,7 @@ def find_segment_with_address(module, address):
       if address >= offset and address < offset + seg.size:
         return (seg, address - offset)
 
-  raise AssertionError('unable to find segment for address: %s' % address)
+  raise AssertionError(f'unable to find segment for address: {address}')
 
 
 def data_to_string(data):
@@ -203,10 +207,8 @@ def get_section_strings(module, export_map, section_name):
 
   start = export_map[start_name]
   end = export_map[stop_name]
-  start_global = module.get_global(start.index)
-  end_global = module.get_global(end.index)
-  start_addr = to_unsigned(get_global_value(start_global))
-  end_addr = to_unsigned(get_global_value(end_global))
+  start_addr = get_addr_from_export(module, start)
+  end_addr = get_addr_from_export(module, end)
 
   seg = find_segment_with_address(module, start_addr)
   if not seg:
@@ -241,6 +243,26 @@ def get_main_reads_params(module, export_map):
 
   # By default assume params are read
   return True
+
+
+def is_empty_function(module, function):
+  module.seek(function.offset)
+  skip_function_header(module)
+  end = function.offset + function.size
+  while module.tell() != end:
+    if module.read_byte() not in {OpCode.NOP, OpCode.END}:
+      return False
+  return True
+
+
+def has_empty_ctors(module, export_map):
+  # The linker generates the `__wasm_call_ctors` function even when there are
+  # no static constructors for it to call, because we ask for it to be
+  # exported.
+  ctors = export_map.get('__wasm_call_ctors')
+  if not ctors or ctors.kind != webassembly.ExternType.FUNC:
+    return False
+  return is_empty_function(module, module.get_function(ctors.index))
 
 
 def get_function_exports(module):
@@ -296,20 +318,67 @@ def get_string_at(module, address):
   return data_to_string(data[offset:str_end])
 
 
+class EmbindInvoker(NamedTuple):
+  is_method: bool
+  returns: bool
+  is_async: bool
+  arg_count: int
+
+
+class EmvalInvoker(NamedTuple):
+  kind: str
+  returns: bool
+  arg_count: int
+
+
+def parse_em_embind(module, export_map):
+  # Parse descriptors from the `em_embind` Wasm section:
+  # - `v<kind><returns><arg_count>`: emval invokers (from val.h).
+  # - `<is_method><returns><is_async><arg_count>`: embind invokers (from bind.h).
+  def parse_bool(c, desc):
+    assert c in {'t', 'f'}, f'unexpected em_embind flag in descriptor: {desc}'
+    return c == 't'
+
+  embind_invokers = set()
+  emval_invokers = set()
+  for desc in get_section_strings(module, export_map, 'em_embind').values():
+    if not desc:
+      continue
+    if desc.startswith('v'):
+      emval_invokers.add(EmvalInvoker(
+        kind=desc[1],
+        returns=parse_bool(desc[2], desc),
+        arg_count=int(desc[3:]),
+      ))
+    else:
+      embind_invokers.add(EmbindInvoker(
+        is_method=parse_bool(desc[0], desc),
+        returns=parse_bool(desc[1], desc),
+        is_async=parse_bool(desc[2], desc),
+        arg_count=int(desc[3:]),
+      ))
+  return embind_invokers, emval_invokers
+
+
 @dataclass(init=False)
 class Metadata:
   imports: list[str]
   export: list[str]
   em_asm_consts: dict[int, str]
   js_deps: list[str]
+  embind_invokers: set[EmbindInvoker]
+  emval_invokers: set[EmvalInvoker]
   em_js_funcs: dict[str, str]
   em_js_func_types: dict[str, webassembly.FuncType]
   features: list[str]
   invoke_funcs: list[str]
   main_reads_params: bool
+  empty_ctors: bool
   function_exports: dict[str, webassembly.FuncType]
   other_exports: list[webassembly.Export]
   all_exports: list[str]
+  rodata_start: int
+  rodata_end: int
 
 
 def extract_metadata(filename):
@@ -322,8 +391,7 @@ def extract_metadata(filename):
     for e in exports:
       if e.kind == webassembly.ExternType.GLOBAL and e.name.startswith('__em_js__'):
         name = e.name.removeprefix('__em_js__')
-        globl = module.get_global(e.index)
-        string_address = to_unsigned(get_global_value(globl))
+        string_address = get_addr_from_export(module, e)
         em_js_funcs[name] = get_string_at(module, string_address)
 
     features = module.get_target_features()
@@ -340,9 +408,17 @@ def extract_metadata(filename):
     metadata.all_exports = [e.name.removeprefix('__em_js__') for e in exports]
     metadata.em_asm_consts = get_section_strings(module, export_map, 'em_asm')
     metadata.js_deps = [d for d in get_section_strings(module, export_map, 'em_lib_deps').values() if d]
+    metadata.embind_invokers, metadata.emval_invokers = parse_em_embind(module, export_map)
     metadata.em_js_funcs = em_js_funcs
     metadata.features = features
     metadata.main_reads_params = get_main_reads_params(module, export_map)
+    metadata.empty_ctors = has_empty_ctors(module, export_map)
+    if '__rodata_start' in export_map and '__rodata_end' in export_map:
+      metadata.rodata_start = get_addr_from_export(module, export_map['__rodata_start'])
+      metadata.rodata_end = get_addr_from_export(module, export_map['__rodata_end'])
+    else:
+      metadata.rodata_start = 0
+      metadata.rodata_end = 0
 
     read_module_imports(module, metadata)
 
