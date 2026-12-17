@@ -17,9 +17,8 @@ console.log('Running pthread_esm_startup');
 if ({{{ nodeDetectionCode() }}}) {
   // Create as web-worker-like an environment as we can.
   globalThis.self = globalThis;
-  var worker_threads = await import('node:worker_threads');
-  globalThis.Worker = worker_threads.Worker;
-  var parentPort = worker_threads.parentPort;
+  const {Worker, parentPort} = await import('node:worker_threads');
+  globalThis.Worker = Worker;
   // Deno and Bun already have `postMessage` defined on the global scope and
   // deliver messages to `globalThis.onmessage`, so we must not duplicate that
   // behavior here if `postMessage` is already present.
@@ -27,6 +26,19 @@ if ({{{ nodeDetectionCode() }}}) {
     parentPort.on('message', (msg) => globalThis.onmessage?.({ data: msg }));
     globalThis.postMessage = (msg) => parentPort.postMessage(msg);
   }
+  // Node.js Workers do not pass postMessage()s and uncaught exception events to the parent
+  // thread necessarily in the same order where they were generated in sequential program order.
+  // See https://github.com/nodejs/node/issues/59617
+  // To remedy this, capture all uncaughtExceptions in the Worker, and sequentialize those over
+  // to the same postMessage pipe that other messages use.
+  const CMD_UNCAUGHT_EXN = 8;
+  process.on('uncaughtException', (err) => {
+    postMessage({ cmd: CMD_UNCAUGHT_EXN, error: err });
+    // Also shut down the Worker to match the same semantics as if this uncaughtException
+    // handler was not registered.
+    // (n.b. this will not shut down the whole Node.js app process, but just the Worker)
+    process.exit(1);
+  });
 }
 #endif
 

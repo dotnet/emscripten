@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "dependencies": {
+    "google-closure-compiler": "20261109.0.0",
+    "html-minifier-terser": "7.2.0"
+  }
+}

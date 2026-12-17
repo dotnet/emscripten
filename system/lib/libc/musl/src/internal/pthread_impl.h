@@ -10,7 +10,6 @@
 #include "syscall.h"
 #include "atomic.h"
 #ifdef __EMSCRIPTEN__
-#include "em_task_queue.h"
 #include "thread_mailbox.h"
 #include "threading_internal.h"
 #include <emscripten/threading.h>
@@ -43,9 +42,12 @@ struct pthread {
 	// Emscripten uses C11 _Thread_local instead for errno
 	int errno_val;
 #endif
-	volatile int detach_state;
-	volatile int cancel;
-	volatile unsigned char canceldisable, cancelasync;
+	_Atomic int detach_state;
+	_Atomic int cancel;
+	// XXX EMSCRIPTEN: Remove unneeded `volatile`. Unlike `cancel` above, these
+	// are only ever accessed by the owning thread (upstream musl only marks them
+	// `volatile` for async SIGCANCEL signal handlers).
+	unsigned char canceldisable, cancelasync;
 	unsigned char tsd_used:1;
 	unsigned char dlerror_flag:1;
 	unsigned char *map_base;
@@ -57,20 +59,20 @@ struct pthread {
 	struct __ptcb *cancelbuf;
 	void **tsd;
 	struct {
-		volatile void *volatile head;
+		void *head; // XXX EMSCRIPTEN: Remove unneeded `volatile`
 		long off;
-		volatile void *volatile pending;
+		void *pending; // XXX EMSCRIPTEN: Remove unneeded `volatile`
 	} robust_list;
 #ifndef __EMSCRIPTEN__
 	// Emscripten uses C11 _Thread_local instead for h_errno
 	int h_errno_val;
 #endif
-	volatile int timer_id;
+	_Atomic int timer_id;
 #ifndef __EMSCRIPTEN__
 	// Emscripten uses C11 _Thread_local instead for locale
 	locale_t locale;
 	// Emscripten doesn't use this field.
-	volatile int killlock[1];
+	_Atomic int killlock[1];
 #endif
 	char *dlerror_buf;
 	void *stdio_locks;
@@ -91,14 +93,14 @@ struct pthread {
 	// still require dynamic allocation.
 	void* tls_base;
 	// The lowest level of the proxying system. Other threads can enqueue
-	// messages on the mailbox and notify this thread to asynchronously
+	// task queues on the mailbox and notify this thread to asynchronously
 	// process them once it returns to its event loop. When this thread is
 	// shut down, the mailbox is closed (see below) to prevent further
-	// messages from being enqueued and all the remaining queued messages
-	// are dequeued and their shutdown handlers are executed. This allows
-	// other threads waiting for their messages to be processed to be
-	// notified that their messages will not be processed after all.
-	em_task_queue* mailbox;
+	// messages from being enqueued and all the remaining queued task queues
+	// have their shutdown handlers executed. This allows other threads
+	// waiting for their messages to be processed to be notified that their
+	// messages will not be processed after all.
+	em_thread_mailbox mailbox;
 	// To ensure that no other thread is concurrently enqueueing a message
 	// when this thread shuts down, maintain an atomic refcount. Enqueueing
 	// threads atomically increment the count from a nonzero number to
@@ -233,10 +235,10 @@ hidden int __set_thread_area(void *);
 hidden int __libc_sigaction(int, const struct sigaction *, struct sigaction *);
 hidden void __unmapself(void *, size_t);
 
-hidden int __timedwait(volatile int *, int, clockid_t, const struct timespec *, int);
-hidden int __timedwait_cp(volatile int *, int, clockid_t, const struct timespec *, int);
-hidden void __wait(volatile int *, volatile int *, int, int);
-static inline void __wake(volatile void *addr, int cnt, int priv)
+hidden int __timedwait(_Atomic int *, int, clockid_t, const struct timespec *, int);
+hidden int __timedwait_cp(_Atomic int *, int, clockid_t, const struct timespec *, int);
+hidden void __wait(_Atomic int *, _Atomic int *, int, int);
+static inline void __wake(_Atomic int *addr, int cnt, int priv)
 {
 	if (priv) priv = FUTEX_PRIVATE;
 	if (cnt<0) cnt = INT_MAX;
@@ -247,7 +249,7 @@ static inline void __wake(volatile void *addr, int cnt, int priv)
 	__syscall(SYS_futex, addr, FUTEX_WAKE, cnt);
 #endif
 }
-static inline void __futexwait(volatile void *addr, int val, int priv)
+static inline void __futexwait(_Atomic int *addr, int val, int priv)
 {
 #ifdef __EMSCRIPTEN__
 	__wait(addr, NULL, val, priv);
@@ -266,9 +268,9 @@ hidden void __tl_lock(void);
 hidden void __tl_unlock(void);
 hidden void __tl_sync(pthread_t);
 
-extern hidden volatile int __thread_list_lock;
+extern hidden _Atomic int __thread_list_lock;
 
-extern hidden volatile int __abort_lock[1];
+extern hidden _Atomic int __abort_lock[1];
 
 extern hidden unsigned __default_stacksize;
 extern hidden unsigned __default_guardsize;

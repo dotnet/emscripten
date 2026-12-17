@@ -4,13 +4,12 @@
     <ProjectReference Include="eng\nuget\Microsoft.NETCore.Runtime.Wasm.Emscripten.Transport\Microsoft.NETCore.Runtime.Wasm.Emscripten.Transport.proj" />
   </ItemGroup>
 
-  <Target Name="CreateEntryPoints" BeforeTargets="LayoutEmscripten">
-    <!-- Use .bat/.ps1 launchers instead of the prebuilt pylauncher.exe: the fork must
-         source-build every shipped binary (supply-chain / SBOM), so no vendored .exe. -->
-    <Exec Command="$(ProjectDir)/tools/maint/create_entry_points.py --all --bat-files" />
+  <Target Name="BundleJavaScript">
+    <Exec WorkingDirectory="$(ProjectDir)" Command="npm ci --include=dev" />
+    <Exec WorkingDirectory="$(ProjectDir)" Command="npm run build" />
   </Target>
 
-  <Target Name="LayoutEmscripten" BeforeTargets="Build">
+  <Target Name="LayoutEmscripten" BeforeTargets="Build" DependsOnTargets="BundleJavaScript">
     <ItemGroup>
       <EmscriptenFiles Include="$(ProjectDir)**" />
       <EmscriptenFiles Remove="$(ProjectDir)artifacts\**" />
@@ -27,7 +26,11 @@
       <EmscriptenFiles Remove="$(ProjectDir).git\**" />
       <EmscriptenFiles Remove="$(ProjectDir).packages\**" />
       <EmscriptenFiles Remove="$(ProjectDir)site\**" />
+      <EmscriptenFiles Remove="$(ProjectDir)node_modules\**" />
+      <EmscriptenFiles Remove="$(ProjectDir)out\**" />
+      <EmscriptenFiles Remove="$(ProjectDir)package.json;$(ProjectDir)package-lock.json;$(ProjectDir)rolldown.config.mjs" />
       <EmscriptenFiles Remove="$(ProjectDir)**\*.pyc" />
+      <EmscriptenFiles Remove="$(ProjectDir)**\*.exe" />
       <EmscriptenFiles Remove="$(ProjectDir)bootstrap.py" />
       <EmscriptenFiles Remove="$(ProjectDir)bootstrap" />
       <EmscriptenFiles Remove="$(ProjectDir)bootstrap.bat" />
@@ -36,8 +39,18 @@
       <EmscriptenFiles Remove="$(ProjectDir)tools\maint\**" />
       <EmscriptenFiles Remove="$(ProjectDir)tools\pylauncher\**" />
     </ItemGroup>
-   <Copy SourceFiles="@(EmscriptenFiles)"
-      DestinationFiles="@(EmscriptenFiles->'$(EmscriptenInstallDir)\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <PropertyGroup>
+      <_LauncherPython Condition="$([MSBuild]::IsOSPlatform('Windows'))">python</_LauncherPython>
+      <_LauncherPython Condition="'$(_LauncherPython)' == ''">python3</_LauncherPython>
+    </PropertyGroup>
+    <RemoveDir Directories="$(EmscriptenInstallDir)" />
+    <Copy SourceFiles="@(EmscriptenFiles)"
+          DestinationFiles="@(EmscriptenFiles->'$(EmscriptenInstallDir)\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <!-- emsdk runs plain npm ci on this layout. Only the producer needs the bundler. -->
+    <Copy SourceFiles="$(ProjectDir)eng\npm\package.json;$(ProjectDir)eng\npm\package-lock.json"
+          DestinationFolder="$(EmscriptenInstallDir)" />
+    <Exec WorkingDirectory="$(ProjectDir)"
+          Command="$(_LauncherPython) tools/maint/create_entry_points.py --all --target-dir &quot;$(EmscriptenInstallDir).&quot;" />
   </Target>
 
   <Target Name="WriteVersionFile" AfterTargets="LayoutEmscripten">

@@ -22,11 +22,7 @@
 #endif // ~WASM_WORKERS
 
 {{{
-#if !PTHREADS
-  // In pthread builds this gets defined in libpthread.js
-  const CMD_UNCAUGHT_EXN = 8;
-#endif
-  const workerSupportsFutexWait = () => AUDIO_WORKLET ? "!ENVIRONMENT_IS_AUDIO_WORKLET" : '1';
+  const workerSupportsFutexWait = () => AUDIO_WORKLET ? '!ENVIRONMENT_IS_AUDIO_WORKLET' : '1';
   const wasmWorkerJs = `
 #if MINIMAL_RUNTIME
 #if ENVIRONMENT_MAY_BE_NODE
@@ -62,7 +58,17 @@
 
 
 addToLibrary({
+#if !PTHREADS
+  ...defineInternalConsts({
+    $CMD_UNCAUGHT_EXN: 8,
+  }),
+#endif
+
   $_wasmWorkers: {},
+#if TRUSTED_TYPES
+  // Cached Trusted Types policy for Wasm Worker creation.
+  $_emscriptenWasmWorkerPolicy: null,
+#endif
 
   // Starting up a Wasm Worker is an asynchronous operation, hence if the parent
   // thread performs any postMessage()-based wasm function calls to the
@@ -75,11 +81,9 @@ addToLibrary({
   },
 
   // Executes a wasm function call received via a postMessage.
-  $_wasmWorkerRunPostMessage__deps: ['$callUserCallback'],
-  $_wasmWorkerRunPostMessage: (e) => {
+  $_wasmWorkerRunPostMessage: ({data}) => {
     // '_wsc' is short for 'wasm call', trying to use an identifier name that
     // will never conflict with user code
-    let data = e.data;
     let wasmCall = data['_wsc'];
     wasmCall && callUserCallback(() => getWasmTableEntry(wasmCall)(...data['x']));
   },
@@ -87,9 +91,6 @@ addToLibrary({
   // src/postamble_minimal.js brings this symbol in to the build, and calls this
   // function synchronously from main JS file at the startup of each Worker.
   $_wasmWorkerInitializeRuntime__deps: [
-    '$_wasmWorkerDelayedMessageQueue',
-    '$_wasmWorkerRunPostMessage',
-    '$_wasmWorkerAppendToQueue',
     '_emscripten_wasm_worker_initialize',
 #if PTHREADS
     '__set_thread_state',
@@ -100,11 +101,11 @@ addToLibrary({
 #if ASSERTIONS
     assert(wwParams);
     assert(wwParams.wwID);
-    assert(wwParams.stackLowestAddress % {{{ STACK_ALIGN }}} == 0);
-    assert(wwParams.stackSize % {{{ STACK_ALIGN }}} == 0);
+    assert(wwParams.stackLowestAddress % STACK_ALIGN == 0);
+    assert(wwParams.stackSize % STACK_ALIGN == 0);
 #endif
 #if RUNTIME_DEBUG
-    dbg("wasmWorkerInitializeRuntime wwID:", wwParams.wwID);
+    dbg('wasmWorkerInitializeRuntime wwID:', wwParams.wwID);
 #endif
 
 #if !MINIMAL_RUNTIME && isSymbolNeeded('$noExitRuntime')
@@ -166,13 +167,6 @@ addToLibrary({
 #endif
   },
 
-  _emscripten_create_wasm_worker__deps: [
-    '$_wasmWorkers',
-    '$_wasmWorkerAppendToQueue', '$_wasmWorkerRunPostMessage',
-#if ASSERTIONS
-    'emscripten_has_threading_support',
-#endif
-  ],
   _emscripten_create_wasm_worker__postset: `
 if (ENVIRONMENT_IS_WASM_WORKER
 // AudioWorkletGlobalScope does not contain addEventListener
@@ -181,7 +175,7 @@ if (ENVIRONMENT_IS_WASM_WORKER
 #endif
   ) {
   _wasmWorkers[0] = globalThis;
-  addEventListener("message", _wasmWorkerAppendToQueue);
+  addEventListener('message', _wasmWorkerAppendToQueue);
 }`,
   _emscripten_create_wasm_worker: (wwID, stackLowestAddress, stackSize, pthreadPtr) => {
 #if ASSERTIONS
@@ -194,10 +188,8 @@ if (ENVIRONMENT_IS_WASM_WORKER
 #if TRUSTED_TYPES
     // Use Trusted Types compatible wrappers.
     if (globalThis.trustedTypes?.createPolicy) {
-      var p = trustedTypes.createPolicy(
-          'emscripten#workerPolicy1', { createScriptURL: (ignored) => {{{ wasmWorkerJs }}}}
-      );
-      worker = _wasmWorkers[wwID] = new Worker(p.createScriptURL('ignored'), {{{ wasmWorkerOptions }}});
+      _emscriptenWasmWorkerPolicy ??= trustedTypes.createPolicy('emscripten#workerPolicy', { createScriptURL: (url) => url });
+      worker = _wasmWorkers[wwID] = new Worker(_emscriptenWasmWorkerPolicy.createScriptURL({{{ wasmWorkerJs }}}), {{{ wasmWorkerOptions }}});
     } else
 #endif
     worker = _wasmWorkers[wwID] = new Worker({{{ wasmWorkerJs }}}, {{{ wasmWorkerOptions }}});
@@ -219,7 +211,7 @@ if (ENVIRONMENT_IS_WASM_WORKER
     if (ENVIRONMENT_IS_NODE) {
       /** @suppress {checkTypes} */
       worker.on('message', (msg) => {
-        if (msg.cmd == {{{ CMD_UNCAUGHT_EXN }}}) {
+        if (msg.cmd == CMD_UNCAUGHT_EXN) {
           // Message handler for Node.js specific out-of-order behavior:
           // https://github.com/nodejs/node/issues/59617
           // A worker sent an uncaught exception event. Re-raise it on the main thread.
@@ -232,7 +224,7 @@ if (ENVIRONMENT_IS_WASM_WORKER
     }
 #endif
 #if RUNTIME_DEBUG
-    dbg("done _emscripten_create_wasm_worker", wwID)
+    dbg('done _emscripten_create_wasm_worker', wwID)
 #endif
     return true;
   },
@@ -281,7 +273,6 @@ if (ENVIRONMENT_IS_WASM_WORKER
   emscripten_wasm_worker_post_function_viii: '$_wasmWorkerPostFunction3',
   emscripten_wasm_worker_post_function_vddd: '$_wasmWorkerPostFunction3',
 
-  emscripten_wasm_worker_post_function_sig__deps: ['$readEmAsmArgs'],
   emscripten_wasm_worker_post_function_sig: (id, funcPtr, sigPtr, varargs) => {
 #if ASSERTIONS
     assert(id >= 0);
@@ -300,49 +291,72 @@ if (ENVIRONMENT_IS_WASM_WORKER
     return navigator['hardwareConcurrency'];
   },
 
-  emscripten_lock_async_acquire__deps: ['$polyfillWaitAsync'],
-  emscripten_lock_async_acquire: (lock, asyncWaitFinished, userData, maxWaitMilliseconds) => {
-    let tryAcquireLock = () => {
-      do {
-        var val = Atomics.compareExchange(HEAP32, {{{ getHeapOffset('lock', 'i32') }}}, 0/*zero represents lock being free*/, 1/*one represents lock being acquired*/);
-        if (!val) return {{{ makeDynCall('vpiip', 'asyncWaitFinished') }}}(lock, 0, 0/*'ok'*/, userData);
-        var wait = Atomics.waitAsync(HEAP32, {{{ getHeapOffset('lock', 'i32') }}}, val, maxWaitMilliseconds);
-      } while (wait.value === 'not-equal');
-#if ASSERTIONS
-      assert(wait.async || wait.value === 'timed-out');
-#endif
-      if (wait.async) wait.value.then(tryAcquireLock);
-      else return {{{ makeDynCall('vpiip', 'asyncWaitFinished') }}}(lock, val, 2/*'timed-out'*/, userData);
+  $asyncAcquire__internal: true,
+  $asyncAcquire__deps: ['$polyfillWaitAsync'],
+  $asyncAcquire__docs: '/** @param {number=} timeoutVal */',
+  $asyncAcquire: (addr, asyncWaitFinished, userData, maxWaitMilliseconds, tryAcquire, timeoutVal) => {
+    var finish = (val, waitResult) => {
+      callUserCallback({{{ makeDynCall('vpiip', 'asyncWaitFinished') }}}, addr, val, waitResult, userData);
     };
-    // Asynchronously dispatch acquiring the lock so that we have uniform control flow in both
-    // cases when the lock is acquired, and when it needs to wait.
-    setTimeout(tryAcquireLock);
+    // Delay initialization of waitEnd until we know we need a finite wait,
+    // avoiding performance.now() in the non-contended, <= 0, and Infinity cases.
+    var waitEnd;
+    var offset = {{{ getHeapOffset('addr', 'i32') }}};
+    var tryWait = (waitResult) => {
+      for (;;) {
+        var val = tryAcquire(offset, finish);
+        if (val === undefined) return;
+        if (waitResult !== 'timed-out' && waitEnd) maxWaitMilliseconds = waitEnd - performance.now();
+        if (waitResult === 'timed-out' || maxWaitMilliseconds <= 0) return finish(timeoutVal ?? val, ATOMICS_WAIT_TIMED_OUT);
+        if (!waitEnd && maxWaitMilliseconds < Infinity) waitEnd = performance.now() + maxWaitMilliseconds;
+        var wait = Atomics.waitAsync(HEAP32, offset, val, maxWaitMilliseconds);
+        if (wait.value !== 'not-equal') {
+#if ASSERTIONS
+          assert(wait.async || wait.value === 'timed-out');
+#endif
+          if (wait.async) wait.value.then(tryWait);
+          else finish(timeoutVal ?? val, ATOMICS_WAIT_TIMED_OUT);
+          return;
+        }
+      }
+    };
+    // Asynchronously dispatch acquiring the primitive so that we have uniform
+    // control flow in both cases when acquired, and when it needs to wait.
+    setTimeout(tryWait);
   },
 
-  emscripten_semaphore_async_acquire__deps: ['$polyfillWaitAsync'],
+  emscripten_lock_async_acquire: (lock, asyncWaitFinished, userData, maxWaitMilliseconds) => {
+    // Only use CAS(UNLOCKED -> LOCKED) on the first attempt. Once contended,
+    // retries must acquire in EM_LOCK_CONTENDED state so release() still
+    // notifies any remaining waiters.
+    var contended;
+    asyncAcquire(lock, asyncWaitFinished, userData, maxWaitMilliseconds, (offset, finish) => {
+      if (!contended) {
+        var val = Atomics.compareExchange(HEAP32, offset, EM_LOCK_UNLOCKED, EM_LOCK_LOCKED);
+        if (val == EM_LOCK_UNLOCKED) return finish(EM_LOCK_UNLOCKED, ATOMICS_WAIT_OK);
+        if (maxWaitMilliseconds <= 0) return val;
+        contended = true;
+        if (val == EM_LOCK_CONTENDED) return val;
+      }
+      if (Atomics.exchange(HEAP32, offset, EM_LOCK_CONTENDED) == EM_LOCK_UNLOCKED) {
+        return finish(EM_LOCK_UNLOCKED, ATOMICS_WAIT_OK);
+      }
+      return EM_LOCK_CONTENDED;
+    });
+  },
+
   emscripten_semaphore_async_acquire: (sem, num, asyncWaitFinished, userData, maxWaitMilliseconds) => {
-    let dispatch = (idx, ret) => {
-      setTimeout(() => {
-        {{{ makeDynCall('viiii', 'asyncWaitFinished') }}}(sem, /*val=*/idx, /*waitResult=*/ret, userData);
-      }, 0);
-    };
-    let tryAcquireSemaphore = () => {
-      let val = num;
-      do {
-        let ret = Atomics.compareExchange(HEAP32, {{{ getHeapOffset('sem', 'i32') }}},
+    asyncAcquire(sem, asyncWaitFinished, userData, maxWaitMilliseconds, (offset, finish) => {
+      var val = Atomics.load(HEAP32, offset);
+      while (val >= num) {
+        var ret = Atomics.compareExchange(HEAP32, offset,
                                           val, /* We expect this many semaphore resources to be available*/
                                           val - num /* Acquire 'num' of them */);
-        if (ret == val) return dispatch(ret/*index of resource acquired*/, 0/*'ok'*/);
+        if (ret == val) return finish(/*val=*/ret/*index of resource acquired*/, ATOMICS_WAIT_OK);
         val = ret;
-        let wait = Atomics.waitAsync(HEAP32, {{{ getHeapOffset('sem', 'i32') }}}, ret, maxWaitMilliseconds);
-      } while (wait.value === 'not-equal');
-#if ASSERTIONS
-      assert(wait.async || wait.value === 'timed-out');
-#endif
-      if (wait.async) wait.value.then(tryAcquireSemaphore);
-      else dispatch(-1/*idx*/, 2/*'timed-out'*/);
-    };
-    tryAcquireSemaphore();
+      }
+      return val;
+    }, -1);
   },
 
 #if !PTHREADS

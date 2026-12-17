@@ -30,16 +30,15 @@ coverage.xml
 # Test output
 /out/
 
+# Bundled JS tools (created by ./bootstrap.py)
+/dist/
+
 # When updating the website we check it out here.
 /site/emscripten-site/
 
-# Windows ps1 launchers (created by ./tools/maint/create_entry_points.py)
-*.ps1
-# ...except the templates.
-!/tools/run_python.ps1
-!/tools/run_python_compiler.ps1
-
-/tools/pylauncher/pylauncher.obj
+# Build files for windows pylauncher
+/tools/pylauncher/*.obj
+/tools/pylauncher/*.res
 
 # dotnet changes
 !/eng/**/*.ps1
@@ -64,7 +63,6 @@ emprofile
 emranlib
 emrun
 emscan-deps
-emscons
 emsize
 emstrip
 emsymbolizer
@@ -72,31 +70,15 @@ test/runner
 tools/file_packager
 tools/webidl_binder
 
-# Windows .bat files (created by ./tools/maint/create_entry_points.py)
-em++.bat
-emcc.bat
-em-config.bat
-emar.bat
-embuilder.bat
-emcmake.bat
-emconfigure.bat
-emdump.bat
-emdwp.bat
-emmake.bat
-emnm.bat
-empath-split.bat
-emprofile.bat
-emranlib.bat
-emrun.bat
-emscan-deps.bat
-emscons.bat
-emsize.bat
-emstrip.bat
-emsymbolizer.bat
-test/runner.bat
-tools/file_packager.bat
-tools/webidl_binder.bat
+# Windows script launchers (created by ./tools/maint/create_entry_points.py)
+/em*.bat
+/em*.ps1
+/tools/file_packager.bat
+/tools/file_packager.ps1
+/tools/webidl_binder.bat
+/tools/webidl_binder.ps1
 
+# Stale Windows executable launchers from older Emscripten checkouts
 em++.exe
 emcc.exe
 em-config.exe
@@ -113,7 +95,6 @@ emprofile.exe
 emranlib.exe
 emrun.exe
 emscan-deps.exe
-emscons.exe
 emsize.exe
 emstrip.exe
 emsymbolizer.exe
