@@ -29,6 +29,12 @@ var Module = globalThis.{{{ EXPORT_NAME }}} || {};
 #else
 var Module = {{{ EXPORT_NAME }}};
 #endif
+
+#if PTHREADS
+// The Module object provided by the shell html does not exist in the scope of
+// a pthread Worker, which loads this same script, so create one there.
+Module ||= {};
+#endif
 #endif // !MODULARIZE
 
 #if ENVIRONMENT_MAY_BE_NODE
@@ -41,9 +47,9 @@ var ENVIRONMENT_IS_SHELL = !!globalThis.read;
 
 #if ASSERTIONS || PTHREADS
 #if !ENVIRONMENT_MAY_BE_NODE && !ENVIRONMENT_MAY_BE_SHELL
-var ENVIRONMENT_IS_WEB = true
+const ENVIRONMENT_IS_WEB = true;
 #elif ENVIRONMENT.length == 1
-var ENVIRONMENT_IS_WEB = {{{ ENVIRONMENT[0] === 'web' }}};
+const ENVIRONMENT_IS_WEB = {{{ ENVIRONMENT[0] === 'web' }}};
 #elif ENVIRONMENT_MAY_BE_SHELL && ENVIRONMENT_MAY_BE_NODE
 var ENVIRONMENT_IS_WEB = !ENVIRONMENT_IS_NODE && !ENVIRONMENT_IS_SHELL;
 #elif ENVIRONMENT_MAY_BE_SHELL
@@ -94,7 +100,7 @@ if (ENVIRONMENT_IS_NODE && ENVIRONMENT_IS_SHELL) {
 // and build with --closure 1 to get Closure optimize out all the uses
 // altogether.
 
-#if ENVIRONMENT_MAY_BE_NODE && PTHREADS
+#if ENVIRONMENT_MAY_BE_NODE && (PTHREADS || WASM_WORKERS)
 // Set up the out() and err() hooks, which are how we can print to stdout or
 // stderr, respectively.
 // Normally just binding console.log/console.error here works fine, but

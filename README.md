@@ -2,7 +2,7 @@
 
 Main project page: <https://emscripten.org>
 
-GitHub CI status: [![CircleCI](https://circleci.com/gh/emscripten-core/emscripten.svg?style=svg)](https://circleci.com/gh/emscripten-core/emscripten/tree/main)
+CI status: [![CircleCI](https://circleci.com/gh/emscripten-core/emscripten.svg?style=svg)](https://circleci.com/gh/emscripten-core/emscripten/tree/main) [![GitHub Actions](https://github.com/emscripten-core/emscripten/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/emscripten-core/emscripten/actions/workflows/ci.yml?query=branch%3Amain)
 
 Chromium builder status: [emscripten-releases](https://ci.chromium.org/p/emscripten-releases)
 
@@ -44,6 +44,13 @@ There are two primary ways to install Emscripten:
     ./bootstrap.py
     ```
     For more details, see the [developer guide](https://emscripten.org/docs/contributing/developers_guide.html).
+
+## Building the .NET transport package
+
+The .NET transport package build requires Node.js 22.12 or later (22.x in CI),
+npm, and Python 3. It bundles the JavaScript compiler tools into `dist/` using
+the root npm lockfile. The package includes those bundles and the runtime-only
+npm manifests from `eng/npm/`, not the build-time npm dependencies.
 
 ## Using the compiler
 

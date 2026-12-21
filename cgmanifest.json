@@ -7,7 +7,7 @@
                 "type": "git",
                 "git": {
                     "repositoryUrl": "https://github.com/emscripten-core/emscripten",
-                    "commitHash": "22383d7400b93ea4404b72d6cbe0bff837b8dc22"
+                    "commitHash": "8a4769663e53a3b44b1da03809cb079b45e032a4"
                 }
             },
             "developmentDependency": false

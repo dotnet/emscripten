@@ -8,6 +8,7 @@ on the timestamps of various input files (kind of like a dumb version
 of a Makefile).
 """
 import argparse
+import glob
 import os
 import shutil
 import subprocess
@@ -85,14 +86,15 @@ def install_hooks():
   return 0
 
 
-def run_cmd(cmd):
+def run_cmd(cmd, quiet=False):
   orig_exe = cmd[0]
   if not os.path.isabs(orig_exe):
     cmd[0] = shutil.which(orig_exe)
     if not cmd[0]:
       utils.exit_with_error(f'command not found: {orig_exe}')
-  print(' -> %s' % ' '.join(cmd))
-  subprocess.run(cmd, check=True, text=True, encoding='utf-8', cwd=utils.path_from_root())
+  print(f" -> {' '.join(cmd)}")
+  stdout = subprocess.DEVNULL if quiet else None
+  subprocess.run(cmd, check=True, text=True, encoding='utf-8', stdout=stdout, cwd=utils.path_from_root())
 
 
 actions = [
@@ -100,23 +102,41 @@ actions = [
      'package.json',
      'package-lock.json',
    ], ['npm', 'ci']),
+  ('bundle js', sorted([
+     'package.json',
+     'package-lock.json',
+     'rolldown.config.mjs',
+     'third_party/mini-lz4.js',
+     *glob.glob('src/*.mjs', root_dir=__rootdir__),
+     *glob.glob('tools/*.mjs', root_dir=__rootdir__),
+   ]), ['npm', 'run', 'build']),
   ('create entry points', [
      'tools/maint/create_entry_points.py',
-     'tools/pylauncher/pylauncher.exe',
      'tools/maint/run_python.bat',
-     'tools/maint/run_python.sh',
      'tools/maint/run_python.ps1',
+     'tools/maint/run_python.sh',
+     'tools/maint/run_python_compiler.bat',
+     'tools/maint/run_python_compiler.ps1',
+     'tools/maint/run_python_compiler.sh',
    ], [sys.executable, 'tools/maint/create_entry_points.py']),
-  ('git submodules', [
-     'test/third_party/posixtestsuite/',
-     'test/third_party/googletest',
-     'test/third_party/wasi-test-suite',
-   ], ['git', 'submodule', 'update', '--init']),
   ('install hooks', [
      'tools/maint/git-hooks/post-checkout',
      'tools/maint/git-hooks/pre-push',
    ], maybe_install_hooks),
 ]
+
+
+def enable_emsdk_node():
+  # By default emsdk avoids prepending its node binary to PATH if another node
+  # is already present. For running bootstrap actions (like `npm ci`), however,
+  # we prefer the emsdk-provided node (and npm) because the system node might
+  # be an incompatible version or lack npm.
+  # Other emscripten tools can rely on the config file to find node so do not
+  # need to do this.
+  emsdk_node = os.environ.get('EMSDK_NODE')
+  if emsdk_node:
+    node_dir = os.path.dirname(emsdk_node)
+    os.environ['PATH'] = node_dir + os.pathsep + os.environ['PATH']
 
 
 def main(args):
@@ -130,21 +150,23 @@ def main(args):
   if args.install_git_hooks:
     return install_hooks()
 
+  enable_emsdk_node()
+
   for name, deps, action in actions:
     if not args.force:
       if check_deps(name, deps):
-        print('Up-to-date: %s' % name)
+        print(f'Up-to-date: {name}')
         continue
-      print('Out-of-date: %s' % name)
+      print(f'Out-of-date: {name}')
     if args.dry_run:
-      if type(action) == list:
+      if isinstance(action, list):
         action_str = ' '.join(action)
       else:
         action_str = action.__name__
       print(f' (skipping: dry run) -> {action_str}')
       continue
-    if type(action) == list:
-      run_cmd(action)
+    if isinstance(action, list):
+      run_cmd(action, quiet=(name == 'bundle js' and not args.verbose))
     else:
       action()
     utils.safe_ensure_dirs(STAMP_DIR)

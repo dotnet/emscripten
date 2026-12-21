@@ -49,6 +49,10 @@ stages:
             git reset --hard HEAD
           displayName: 'Clean up working directory'
 
+        - task: UseNode@1
+          inputs:
+            version: '22.x'
+
         - bash: |
             ./build.sh --ci --restore --build --pack --publish $(archflag) --configuration $(_BuildConfig) $(_InternalBuildArgs) /p:AssetManifestOS=$(assetManifestOS) /p:PlatformName=$(assetManifestPlatform)
           displayName: 'Build and package'

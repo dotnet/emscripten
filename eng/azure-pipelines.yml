@@ -66,6 +66,14 @@ extends:
                 git reset --hard HEAD
               displayName: 'Clean up working directory'
 
+            - task: UseNode@1
+              inputs:
+                version: '22.x'
+
+            - task: npmAuthenticate@0
+              inputs:
+                workingFile: $(Build.SourcesDirectory)/.npmrc
+
             - bash: |
                 cd eng/
                 echo 'int main() { return 42; }' > helloworld.cpp
