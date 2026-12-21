@@ -23,6 +23,7 @@ stages:
     parameters:
       enablePublishBuildArtifacts: true
       enablePublishBuildAssets: true
+      publishingVersion: 4
       jobs:
 
       ############ LINUX BUILD ############
@@ -53,7 +54,15 @@ stages:
             version: '22.x'
 
         - bash: |
-            ./build.sh --ci --restore --build --pack $(archflag) --configuration $(_BuildConfig) $(_InternalBuildArgs) /p:RestoreUsingNuGetTargets=false
+            ./build.sh --ci --restore --build --pack --publish $(archflag) --configuration $(_BuildConfig) $(_InternalBuildArgs) /p:AssetManifestOS=$(assetManifestOS) /p:PlatformName=$(assetManifestPlatform)
           displayName: 'Build and package'
           env:
             ROOTFS_DIR: $(rootfs)
+
+        - template: /eng/common/templates/steps/publish-pipeline-artifacts.yml
+          parameters:
+            args:
+              displayName: Publish staged artifacts
+              targetPath: '$(Build.ArtifactStagingDirectory)/artifacts'
+              artifactName: '$(assetManifestOS)_$(assetManifestPlatform)_Artifacts'
+              continueOnError: true
