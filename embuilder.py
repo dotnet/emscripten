@@ -136,6 +136,16 @@ MINIMAL_PIC_TASKS = [
     'sdl3',
 ]
 
+# Archives omitted from the .NET cache.
+DOTNET_EXCLUDED_TASKS = (
+    'lib*-ww',
+    'lib*-ww-*',
+    'libc-asan',
+    'libc-mt-asan',
+    'libprintf_long_double-asan',
+    'libprintf_long_double-mt-asan',
+)
+
 PORTS = sorted(list(ports.ports_by_name.keys()) + list(ports.port_variants.keys()))
 
 temp_files = shared.get_temp_files()
@@ -192,6 +202,14 @@ def get_system_tasks():
 
 def get_all_tasks():
   return get_system_tasks()[1] + PORTS
+
+
+def get_dotnet_tasks():
+  _, system_tasks = get_system_tasks()
+  return [
+    name for name in system_tasks
+    if not any(fnmatch.fnmatchcase(name, pattern) for pattern in DOTNET_EXCLUDED_TASKS)
+  ]
 
 
 def handle_port_error(target, message):
@@ -264,6 +282,7 @@ def main():
   # substitute
   predefined_tasks = {
     'SYSTEM': system_tasks,
+    'DOTNET': get_dotnet_tasks(),
     'USER': PORTS,
     'MINIMAL': MINIMAL_TASKS,
     'MINIMAL_PIC': MINIMAL_PIC_TASKS,
